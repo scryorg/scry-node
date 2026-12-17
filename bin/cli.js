@@ -11,7 +11,7 @@ const { getApiClient, uploadBuild, sanitizeServerText } = require('../lib/apiCli
 const { removeDeltaBundle } = require('../lib/deltaUpload.js');
 const { createLogger } = require('../lib/logger.js');
 const { ApiError, UserInputError } = require('../lib/errors.js');
-const { loadConfig } = require('../lib/config.js');
+const { DEFAULT_API_URL, loadConfig } = require('../lib/config.js');
 const { captureScreenshots } = require('../lib/screencap.js');
 const { analyzeStorybook } = require('../lib/analysis.js');
 const { runCoverageAnalysis, loadCoverageReport, extractCoverageSummary } = require('../lib/coverage.js');
@@ -1053,7 +1053,7 @@ async function main() {
                     .option('api-url', {
                         describe: 'Scry API URL',
                         type: 'string',
-                        default: 'https://storybook-deployment-service.epinnock.workers.dev',
+                        default: DEFAULT_API_URL,
                         alias: 'apiUrl'
                     })
                     .option('skip-gh-setup', {

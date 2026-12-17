@@ -34,8 +34,9 @@ version rather than downgrading it to the minimum.
 ```
 
 The package's postinstall creates a default config if absent. Inspect that file:
-its generic `api.default-service.com` URL is a placeholder, and its `apiKey`
-field should not acquire a real credential. Do not enable `--commit-api-key`.
+its `apiKey` field should not acquire a real credential. If its `apiUrl` is
+`api.default-service.com`, it was written by version 0.14.1 or older: that is a
+made-up address, so replace it with the one above. Do not enable `--commit-api-key`.
 
 For deployment, `SCRY_API_KEY`, `SCRY_API_URL`, and `SCRY_PROJECT_ID` supply
 credentials and project settings. `SCRY_PROJECT` is also supported and takes
