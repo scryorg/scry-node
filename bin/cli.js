@@ -26,6 +26,7 @@ const { checkForNewerVersion } = require('../lib/versionCheck.js');
 const { version: DEPLOYER_VERSION } = require('../package.json');
 const ciTimings = require('../lib/ciTimings.js');
 const { runUploadBundle } = require('../lib/uploadCommand.js');
+const { runUploadApp } = require('../lib/appUpload.js');
 const { runImport } = require('../lib/importCommand.js');
 const { writeAnalysisBundle } = require('../lib/analysisBundle.js');
 
@@ -876,13 +877,29 @@ async function main() {
                     .option('source', { describe: 'Source key "<kind>:<platform>" (default: from scf.json)', type: 'string' })
                     .option('include-source', { describe: "Also upload each capture's component source text (code.componentFile). Off by default: Scry never needs your code", type: 'boolean', default: false })
                     .option('repo-root', { describe: 'Repository root that code.componentFile paths are relative to (default: cwd)', type: 'string' })
+                    .option('include-app', { describe: 'storybook-rn:ios only: after the upload, export the Expo project and send its compiled JavaScript so the story page can run it. Off by default', type: 'boolean', default: false })
+                    .option('project-dir', { describe: 'Expo project for --include-app (default: cwd)', type: 'string' })
                     .option('dry-run', { describe: 'Validate and zip only; print where the ZIP is', type: 'boolean', default: false })
                     .option('validate', { describe: 'Always run the full validation, even when capture web already validated this folder', type: 'boolean', default: false })
                     .option('allow-partial-bundle', { type: 'boolean', default: false, hidden: true })
                     .option('verbose', { describe: 'Enable verbose logging', type: 'boolean' });
             }, async (argv) => {
                 const config = loadConfig(argv);
-                const outcome = await runUploadBundle({ ...config, validate: argv.validate, path: argv.path, includeSource: argv.includeSource, repoRoot: argv.repoRoot, source: argv.source, dryRun: argv.dryRun, allowPartialBundle: argv.allowPartialBundle });
+                const outcome = await runUploadBundle({ ...config, validate: argv.validate, path: argv.path, includeSource: argv.includeSource, repoRoot: argv.repoRoot, source: argv.source, dryRun: argv.dryRun, allowPartialBundle: argv.allowPartialBundle, includeApp: argv.includeApp, projectDir: argv.projectDir });
+                process.exitCode = outcome.exitCode;
+            })
+            .command('upload-app <path>', 'Send an Expo app (project folder or .scryapp file) to an existing build, so its stories can run on the story page', (yargs) => {
+                return yargs
+                    .positional('path', { describe: 'Expo project folder, or a .scryapp file', type: 'string' })
+                    .option('project', { describe: 'Project ID', type: 'string' })
+                    .option('deploy-version', { alias: ['v', 'version'], describe: 'Version of the build', type: 'string' })
+                    .option('build', { describe: 'Build number', type: 'number' })
+                    .option('api-key', { describe: 'Project API key', type: 'string' })
+                    .option('api-url', { describe: 'Upload service URL', type: 'string' })
+                    .option('verbose', { describe: 'Enable verbose logging', type: 'boolean' });
+            }, async (argv) => {
+                const config = loadConfig(argv);
+                const outcome = await runUploadApp({ ...config, path: argv.path, build: argv.build });
                 process.exitCode = outcome.exitCode;
             })
             .command('capture <adapter>', 'Capture stories into a Scry Capture Format bundle (adapters: rn, web)', (yargs) => {

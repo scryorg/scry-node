@@ -289,6 +289,32 @@ decorators: [(Story) => <SafeAreaProvider><SafeAreaView edges={['top']}><Story /
 the table (or to be stricter); it does not move or crop anything. Requires the app's Scry probe, since the
 frame comes from it.
 
+### Run React Native stories on the story page (upload-app)
+
+Scry can run your iOS story live, after the screenshot. To do that it needs your app. **This sends the compiled JavaScript of your project, with its images and fonts, to Scry.** It is off unless you ask for it.
+
+Send it together with an iOS capture:
+
+```bash
+scry capture rn --platform ios --out ./capture
+scry upload ./capture --project <id> --include-app --project-dir .
+```
+
+Or send it to a build you already have:
+
+```bash
+scry upload-app . --project <id> --version <version> --build <build number>
+```
+
+- Expo projects only. Install the dependencies first.
+- Scry runs your own `expo export --platform ios --no-bytecode` with the on-device Storybook on. Your `.env` values that start with `EXPO_PUBLIC_` end up in the JavaScript, as in any build.
+- The export does not get your `SCRY_*` or `STORYBOOK_DEPLOYER_*` variables. Source maps are not sent.
+- Scry writes the export to a temporary folder. Expo may still update its own files in the project, such as `.expo/`. Scry puts `storybook.requires.ts` back as it was.
+- Your Metro config must use `withStorybook`. If the export has no Storybook in it, nothing is sent.
+- You can also pass a ready `.scryapp` file to `upload-app`.
+- Limits: 60 MB packed, 150 MB unpacked, 5,000 files.
+- If the app cannot be sent with `--include-app`, the capture is still uploaded and you see a warning.
+
 ### Capture Command (web, build-free)
 
 Capture every story of a web Storybook into an SCF bundle without building Storybook, then
