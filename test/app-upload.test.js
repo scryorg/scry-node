@@ -10,7 +10,7 @@ jest.mock('../lib/apiClient.js', () => ({
 }));
 
 const api = require('../lib/apiClient.js');
-const { exportApp, exportEnv } = require('../lib/appExport.js');
+const { exportApp, exportEnv, hideSecrets, ownAddressesIn } = require('../lib/appExport.js');
 const { includeApp, runUploadApp } = require('../lib/appUpload.js');
 const { pack, read } = require('../lib/appFile.js');
 
@@ -39,11 +39,12 @@ function fakeExpo({ bundle = 'emit("storyRendered")', entry = ENTRY, status = 0 
 function logger() {
     const lines = [];
     const add = (m) => lines.push(String(m));
-    return { lines, info: add, warn: add, error: add, success: add, debug: () => {} };
+    return { lines, text: () => lines.join('\n'), info: add, warn: add, error: add, success: add, debug: () => {} };
 }
 function scryapp() {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, 'a.js'), 'x');
+    fs.writeFileSync(path.join(dir, 'metadata.json'), JSON.stringify({ fileMetadata: { ios: { bundle: 'a.js', assets: [] } } }));
     const file = path.join(tmp(), 'app.scryapp');
     fs.writeFileSync(file, pack(dir, 'a.js'));
     return file;
@@ -53,14 +54,14 @@ beforeEach(() => jest.clearAllMocks());
 afterAll(() => tmps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 
 describe('export', () => {
-    test('runs the project expo outside the project, with no SCRY key in its environment', () => {
+    test('runs the project expo outside the project, with no SCRY key in its environment', async () => {
         process.env.SCRY_API_KEY = 'secret';
         process.env.EXPO_PUBLIC_SCRY_API_KEY = 'secret2';
         process.env.STORYBOOK_DEPLOYER_API_KEY = 'secret3';
         const run = fakeExpo();
         const dir = project();
         try {
-            const bytes = exportApp(dir, { logger: logger(), run });
+            const bytes = await exportApp(dir, { logger: logger(), run });
             expect(read(bytes).header.entry).toBe(ENTRY);
         } finally {
             delete process.env.SCRY_API_KEY;
@@ -71,21 +72,10 @@ describe('export', () => {
         expect([cmd, ...args.slice(0, 7)]).toEqual(['npx', '--no-install', 'expo', 'export', '--platform', 'ios', '--no-bytecode', '--output-dir']);
         expect(args[7].startsWith(dir)).toBe(false);
         expect(fs.existsSync(args[7])).toBe(false);
-        expect(options.inheritEnv).toBe(false);
+        expect(options.env.NODE_OPTIONS).toMatch(/--require ".*appExportHook\.js"/);
         expect(options.cwd).toBe(dir);
         expect(Object.keys(options.env).filter((k) => /SCRY_|STORYBOOK_DEPLOYER_/.test(k))).toEqual(['EXPO_PUBLIC_SCRY_CAPTURE']);
         expect(options.env).toMatchObject({ STORYBOOK_ENABLED: 'true', EXPO_PUBLIC_SCRY_CAPTURE: '1', CI: '1', STORYBOOK_WS_HOST: '127.0.0.1', PATH: process.env.PATH });
-    });
-
-    test('exec.run with inheritEnv false really drops the parent environment', () => {
-        const exec = require('../lib/capture/exec.js');
-        process.env.SCRY_API_KEY = 'secret';
-        try {
-            const out = exec.run(process.execPath, ['-e', 'process.stdout.write(String(process.env.SCRY_API_KEY))'], { env: exportEnv(), inheritEnv: false });
-            expect(out.stdout).toBe('undefined');
-        } finally {
-            delete process.env.SCRY_API_KEY;
-        }
     });
 
     test.each([
@@ -93,30 +83,62 @@ describe('export', () => {
         ['expo fails', project, { status: 1 }, /Unable to resolve module foo/],
         ['Hermes magic', project, { bundle: Buffer.from('c61fbc03c103191f00', 'hex') }, /Hermes/],
         ['.hbc', project, { entry: 'b.hbc' }, /Hermes/],
-    ])('%s: says what to do', (_name, dir, expo, message) => {
-        expect(() => exportApp(dir(), { logger: logger(), run: fakeExpo(expo) })).toThrow(message);
+    ])('%s: says what to do', async (_name, dir, expo, message) => {
+        await expect(exportApp(dir(), { logger: logger(), run: fakeExpo(expo) })).rejects.toThrow(message);
     });
 
-    test('a normal app without Storybook in it is not packed', () => {
-        expect(() => exportApp(project(), { logger: logger(), run: fakeExpo({ bundle: 'render(App)' }) })).toThrow(/withStorybook/);
+    test('a bundle without Storybook is packed with a warning', async () => {
+        const log = logger();
+        await exportApp(project(), { logger: log, run: fakeExpo({ bundle: 'render(App)' }) });
+        expect(log.text()).toContain('no on-device Storybook');
     });
 
-    test('Storybook files rewritten by the export are put back', () => {
+    test('variables set before the command reach the export, SCRY_* ones do not', () => {
+        const env = exportEnv({ EXPO_PUBLIC_STORYBOOK_ENABLED: 'true', MY_FLAG: '1', SCRY_API_KEY: 'x' });
+        expect(env).toMatchObject({ EXPO_PUBLIC_STORYBOOK_ENABLED: 'true', MY_FLAG: '1' });
+        expect(env).not.toHaveProperty('SCRY_API_KEY');
+    });
+
+    test("expo's own error is shown, not its stack frames, and secrets are hidden", async () => {
+        const stack = Array.from({ length: 30 }, (_, i) => `    at frame${i} (/x.js:1:1)`).join('\n');
+        const run = () => ({ status: 1, stdout: '', stderr: `SyntaxError: Unexpected token in App.tsx\nDB_PASSWORD=hunter2hunter2\n${stack}` });
+        const error = await exportApp(project(), { logger: logger(), run }).catch((e) => e);
+        expect(error.message).toContain('SyntaxError: Unexpected token');
+        expect(error.message).not.toMatch(/hunter2|frame29/);
+    });
+
+    test('secret-looking values are hidden', () => {
+        const env = { MY_API_KEY: 'envvalue123' };
+        for (const line of ['got envvalue123 back', 'apiKey: "abcdef"', 'Authorization: Bearer abc.def', 'https://me:pw123456@host/x', 'token=abcdef']) {
+            expect(hideSecrets(line, env)).not.toMatch(/envvalue123|abcdef|abc\.def|pw123456/);
+        }
+    });
+
+    test('the working folder in PWD is not a secret', () => {
+        expect(hideSecrets('error in /work/app/App.tsx', { PWD: '/work/app' })).toContain('/work/app/App.tsx');
+    });
+
+    /* eslint-disable sonarjs/no-hardcoded-ip -- made-up addresses */
+    test("this computer's addresses are found in a bundle, whole addresses only", () => {
+        const nets = { lo: [{ address: '127.0.0.1', internal: true }], eth0: [{ address: '10.0.0.1', internal: false }, { address: 'fe80::1%eth0', internal: false }] };
+        expect(ownAddressesIn("host:'10.0.0.1',x:'fe80::1'", nets)).toEqual(['10.0.0.1', 'fe80::1']);
+        expect(ownAddressesIn('10.0.0.15 110.0.0.1 127.0.0.1 fe80::1a', nets)).toEqual([]);
+    });
+
+    /* eslint-enable sonarjs/no-hardcoded-ip */
+
+    test.each([8, 9, 10])('Storybook %i: the address line is printed for 8 and 9', async (major) => {
         const dir = project();
-        const requires = path.join(dir, '.rnstorybook', 'storybook.requires.ts');
-        fs.mkdirSync(path.dirname(requires));
-        fs.writeFileSync(requires, 'mine');
-        const expo = fakeExpo();
-        const run = (...args) => {
-            fs.writeFileSync(requires, 'rewritten');
-            return expo(...args);
-        };
-        exportApp(dir, { logger: logger(), run });
-        expect(fs.readFileSync(requires, 'utf8')).toBe('mine');
+        const pkg = path.join(dir, 'node_modules', '@storybook', 'react-native');
+        fs.mkdirSync(pkg, { recursive: true });
+        fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ version: `${major}.1.0` }));
+        const log = logger();
+        await exportApp(dir, { logger: log, run: fakeExpo() });
+        expect(log.text().includes('ignores STORYBOOK_WS_HOST')).toBe(major < 10);
     });
 
-    test('no bundle in the export', () => {
-        expect(() => exportApp(project(), { logger: logger(), run: () => ({ status: 0 }) })).toThrow(/no iOS JavaScript bundle/);
+    test('no bundle in the export', async () => {
+        await expect(exportApp(project(), { logger: logger(), run: () => ({ status: 0 }) })).rejects.toThrow(/no iOS JavaScript bundle/);
     });
 });
 

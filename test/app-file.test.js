@@ -19,6 +19,12 @@ function write(dir, rel, data) {
     fs.writeFileSync(file, data);
 }
 
+const asset = (p, ext = 'bin') => ({ path: p, ext });
+/** Rewrites the asset list of an export folder. */
+function list(dir, assets) {
+    write(dir, 'metadata.json', JSON.stringify({ fileMetadata: { ios: { bundle: ENTRY, assets } } }));
+}
+
 /** An export folder shaped like `expo export`: assets have no extension, metadata.json names it. */
 function exportDir() {
     const dir = tmp();
@@ -48,11 +54,53 @@ describe('pack + read', () => {
         const out = read(pack(exportDir(), ENTRY));
         expect(out.header).toMatchObject({ format: 'scryapp/1', entry: ENTRY, storybook: { port: 7007 } });
         const byPath = Object.fromEntries(out.files.map((f) => [f.path, f]));
-        expect(Object.keys(byPath).sort()).toEqual([ENTRY, 'assets/aaa', 'assets/bbb', 'metadata.json'].sort());
+        expect(Object.keys(byPath).sort()).toEqual([ENTRY, 'assets/aaa', 'assets/bbb']);
         expect(byPath[ENTRY].data.toString()).toBe('console.log(1)');
         expect(byPath['assets/aaa'].type).toBe('font/ttf');
         expect(byPath['assets/bbb'].type).toBe('image/png');
         expect(byPath[ENTRY].type).toBe('application/javascript');
+    });
+
+    test('only what metadata.json names is packed: nothing from public/', () => {
+        const dir = exportDir();
+        for (const rel of ['.env', 'secret.json', '.well-known/apple-app-site-association', 'index.html', 'assets/extra']) {
+            write(dir, rel, 'do-not-send');
+        }
+        const out = read(pack(dir, ENTRY));
+        expect(out.files.map((f) => f.path)).toEqual([ENTRY, 'assets/aaa', 'assets/bbb']);
+        expect(Buffer.concat(out.files.map((f) => f.data)).includes('do-not-send')).toBe(false);
+    });
+
+    test('an asset listed twice is packed once', () => {
+        const dir = exportDir();
+        list(dir, [asset('assets/aaa'), asset('assets\\aaa')]);
+        expect(read(pack(dir, ENTRY)).files.map((f) => f.path)).toEqual([ENTRY, 'assets/aaa']);
+    });
+
+    test.each([
+        ['missing', null],
+        ['not JSON', 'nope'],
+        ['no ios', '{"fileMetadata":{"web":{}}}'],
+        ['assets not a list', JSON.stringify({ fileMetadata: { ios: { bundle: ENTRY, assets: {} } } })],
+        ['asset without ext', JSON.stringify({ fileMetadata: { ios: { bundle: ENTRY, assets: [{ path: 'assets/aaa' }] } } })],
+    ])('metadata.json %s: a clear error', (_name, text) => {
+        const dir = exportDir();
+        if (text === null) fs.rmSync(path.join(dir, 'metadata.json'));
+        else write(dir, 'metadata.json', text);
+        expect(() => pack(dir, ENTRY)).toThrow(/metadata\.json/);
+    });
+
+    test.each(['.env', '.well-known/x', 'assets/.hidden', '../outside', '/etc/passwd', `${ENTRY}.map`])('a listed path that is never packed: %s', (bad) => {
+        const dir = exportDir();
+        write(dir, '.env', 'x');
+        list(dir, [asset(bad)]);
+        expect(() => pack(dir, ENTRY)).toThrow(/never packed/);
+    });
+
+    test('a listed file that is not there', () => {
+        const dir = exportDir();
+        list(dir, [asset('assets/gone')]);
+        expect(() => pack(dir, ENTRY)).toThrow(/not in the export/);
     });
 
     test('a symlink that leaves the folder is refused', () => {
@@ -60,6 +108,7 @@ describe('pack + read', () => {
         const outside = tmp();
         write(outside, 'secret.txt', 'key');
         fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(dir, 'assets', 'leak'));
+        list(dir, [asset('assets/leak')]);
         expect(() => pack(dir, ENTRY)).toThrow(/outside the folder/);
     });
 
@@ -68,30 +117,28 @@ describe('pack + read', () => {
         const outside = tmp();
         write(outside, 'secret.txt', 'key');
         fs.symlinkSync(outside, path.join(dir, 'linked'));
-        expect(() => pack(dir, ENTRY)).toThrow(/outside the folder|not a file/);
+        list(dir, [asset('linked/secret.txt')]);
+        expect(() => pack(dir, ENTRY)).toThrow(/outside the folder/);
     });
 
-    test('the entry must be one of the files', () => {
-        expect(() => pack(exportDir(), 'nope.js')).toThrow(/entry/);
-        expect(() => pack(exportDir(), `${ENTRY}.map`)).toThrow(/entry/);
+    test('the entry must be the bundle of metadata.json', () => {
+        expect(() => pack(exportDir(), 'assets/aaa')).toThrow(/entry/);
     });
 
     test('too many files and too many bytes are refused before reading', () => {
-        const dir = tmp();
-        write(dir, 'a.js', 'x');
-        const big = path.join(dir, 'big.bin');
-        fs.closeSync(fs.openSync(big, 'w'));
-        fs.truncateSync(big, LIMITS.unpackedBytes + 1);
-        expect(() => pack(dir, 'a.js')).toThrow(/150 MB/);
-        const many = tmp();
-        for (let i = 0; i <= LIMITS.files; i++) fs.writeFileSync(path.join(many, `f${i}`), '');
-        expect(() => pack(many, 'f0')).toThrow(/5000 files/);
+        const dir = exportDir();
+        fs.closeSync(fs.openSync(path.join(dir, 'assets', 'big'), 'w'));
+        fs.truncateSync(path.join(dir, 'assets', 'big'), LIMITS.unpackedBytes + 1);
+        list(dir, [asset('assets/big')]);
+        expect(() => pack(dir, ENTRY)).toThrow(/150 MB/);
+        list(dir, Array.from({ length: LIMITS.files }, (_, i) => asset(`assets/f${i}`)));
+        expect(() => pack(dir, ENTRY)).toThrow(/5000 files/);
     });
 
     test('a packed file over 60 MB is refused', () => {
-        const dir = tmp();
-        write(dir, 'a.js', require('crypto').randomBytes(LIMITS.packedBytes + 1024));
-        expect(() => pack(dir, 'a.js')).toThrow(/60 MB/);
+        const dir = exportDir();
+        write(dir, ENTRY, require('crypto').randomBytes(LIMITS.packedBytes + 1024));
+        expect(() => pack(dir, ENTRY)).toThrow(/60 MB/);
     }, 60000);
 });
 
@@ -103,6 +150,8 @@ describe('read refuses', () => {
         ['backslash', 'a\\x'],
         ['empty segment', 'a//x'],
         ['dot segment', './x'],
+        ['dot file', '.env'],
+        ['dot folder', '.well-known/x'],
         ['trailing slash', 'a/'],
         ['empty', ''],
         ['control character', 'a\u0000b'],
@@ -122,6 +171,14 @@ describe('read refuses', () => {
         ['text size', [{ path: 'a', size: '1', type: 'x/y' }], 'x'],
     ])('wrong sizes: %s', (_name, files, body) => {
         expect(() => read(forge(header(files), Buffer.from(body)))).toThrow(/size|bytes/);
+    });
+
+    test('anything after the first gzip member', () => {
+        const good = pack(exportDir(), ENTRY);
+        const empty = zlib.gzipSync(Buffer.alloc(0));
+        for (const bad of [Buffer.concat([good, empty]), Buffer.concat([empty, good]), Buffer.concat([good, Buffer.from('junk')]), Buffer.concat([good, Buffer.alloc(8)])]) {
+            expect(() => read(bad)).toThrow(/scryapp|header/);
+        }
     });
 
     test('truncated gzip, not gzip, short header', () => {
