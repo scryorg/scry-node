@@ -114,6 +114,26 @@ describe('export', () => {
         }
     });
 
+    // Made-up values, put together here so that no line of this file looks like a key.
+    const fake = (head) => `${head}${'Ab1'.repeat(12)}`;
+    test.each([
+        ['a Basic credential', `Authorization: Basic ${fake('')}`],
+        ['Basic on its own', `sent Basic ${fake('')} to the registry`],
+        ['user:password in a URL', `GET https://me:${fake('')}@host/x`],
+        ...['ghp_', 'gho_', 'ghs_', 'github_pat_', 'npm_', 'sk-', 'xoxb-', 'AKIA', `eyJ${'a'.repeat(10)}.eyJ${'b'.repeat(10)}.`].map((head) => [`a ${head.slice(0, 11)} token`, `refused ${fake(head)} here`]),
+    ])('%s is hidden', (_name, line) => {
+        expect(hideSecrets(line, {})).not.toContain('Ab1Ab1');
+    });
+
+    test.each(['.env', '.env.local', '.env.production', '.env.production.local'])('a value that is only in %s is hidden, before the line is cut', async (name) => {
+        const dir = project();
+        fs.writeFileSync(path.join(dir, name), `# note\nexport PLAIN_ONE=only-in-file-value # why\nQUOTED="quoted file value"\nEXPO_PUBLIC_URL=https://public.example\nSHORT=abc\n`);
+        const stderr = `bad only-in-file-value and quoted file value at https://public.example abc\n${'x'.repeat(290)} only-in-file-value`;
+        const error = await exportApp(dir, { logger: logger(), run: () => ({ status: 1, stderr }) }).catch((e) => e);
+        expect(error.message).not.toMatch(/only-in|quoted file/);
+        expect(error.message).toContain('https://public.example abc');
+    });
+
     test('the working folder in PWD is not a secret', () => {
         expect(hideSecrets('error in /work/app/App.tsx', { PWD: '/work/app' })).toContain('/work/app/App.tsx');
     });
