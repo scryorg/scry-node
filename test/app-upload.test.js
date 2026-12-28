@@ -12,6 +12,7 @@ jest.mock('../lib/apiClient.js', () => ({
 const api = require('../lib/apiClient.js');
 const { exportApp, exportEnv, hideSecrets, ownAddressesIn } = require('../lib/appExport.js');
 const { includeApp, runUploadApp } = require('../lib/appUpload.js');
+const dotenv = require('dotenv');
 const { pack, read } = require('../lib/appFile.js');
 
 const ENTRY = '_expo/static/js/ios/index-abc.js';
@@ -143,7 +144,7 @@ describe('export', () => {
             'MODE=dev',
             'BASE=base-part-value',
             'JOINED=${BASE}-tail-part',
-            'OTHER_FILL=${MISSING_ONE:-fallback-part}~end-of-value',
+            'OTHER_TOKEN=${MISSING_ONE:-fallback-part}~end-of-value',
             'OPEN="never-closed-value',
         ].join('\n'));
         const secrets = ['first-real-line', 'second-real-line', 'first-escaped', 'second-escaped', 'base-part-value-tail-part', 'fallback-part~end-of-value', 'other~end-of-value', 'never-closed-value'];
@@ -151,6 +152,47 @@ describe('export', () => {
         const error = await exportApp(dir, { logger: logger(), run: () => ({ status: 1, stderr }) }).catch((e) => e);
         expect(error.message).not.toMatch(/real-line|escaped|part|end-of-value|never-closed|was a1b2/);
         expect(error.message).toContain('in dev mode; xa1b2x stays');
+    });
+
+    /** The text shown when expo printed `stderr` in a project with this .env file. */
+    async function shown(envFile, stderr) {
+        const dir = project();
+        fs.writeFileSync(path.join(dir, '.env'), envFile);
+        const error = await exportApp(dir, { logger: logger(), run: () => ({ status: 1, stderr }) }).catch((e) => e);
+        return error.message;
+    }
+
+    const PLAIN = 'App.tsx:1:5 - expected true, got false { const a = { b: 0 }; } in /node_modules from https://docs.example';
+    test.each([
+        ['a JSON value', 'FIREBASE_KEY=\'{\n "a": 1\n}\''],
+        ['a value made of other values', 'SECRET_URL=${A}:${B}-${C}.${D}'],
+        ['a folder and an address', 'MODS=${ROOT}/node_modules\nDOCS=https://${DOCS_HOST}/x'],
+        ['flags and small numbers', 'AUTH_ENABLED=true\nTOKEN_CHECK=false\nKEY_COUNT=1\nKEY_MAX=0'],
+    ])('%s does not garble an ordinary message', async (_name, envFile) => {
+        expect(await shown(envFile, PLAIN)).toContain(PLAIN);
+    });
+
+    test.each([
+        ['an escaped dollar', String.raw`PLAIN_VALUE=abc\$\$word-leak`, 'abc$$word-leak'],
+        ['a colon', 'export API_SECRET: colon-leak', 'colon-leak'],
+        ['a value on the next line', 'API_KEY=\n"next-line-leak"', 'next-line-leak'],
+        ['a quote in quotes', String.raw`A='first-leak\'rest-leak'`, String.raw`first-leak\'rest-leak`],
+        ['JSON in quotes', 'CREDS="{"id":"json-leak"}"', '{"id":"json-leak"}'],
+        ['an open quote before it', 'A="open-leak\nB="second-leak"', 'open-leak and second-leak'],
+        ['a byte-order mark', '\uFEFFA=marked-leak', 'marked-leak'],
+        ['a tab', 'A="tab\tbed-leak"', 'tab\tbed-leak'],
+        ['a chain', 'A=one-leak\nB=${A}-two-leak\nC=${B}-three-leak\nD=${C}-four-leak\nE=${D}-five-leak', 'one-leak-two-leak-three-leak-four-leak-five-leak'],
+    ])('a value with %s is hidden', async (_name, envFile, printed) => {
+        expect(await shown(envFile, `bad ${printed} here`)).not.toMatch(/leak/);
+    });
+
+    test('a .env that cannot be read hides the whole message, and long lines are quick', async () => {
+        const read = jest.spyOn(dotenv, 'parse').mockImplementationOnce(() => { throw new RangeError('stack'); });
+        expect(await shown('A=1', 'some-message')).not.toContain('some-message');
+        read.mockRestore();
+        const start = Date.now();
+        await shown('A=1', ['KEY'.repeat(20000), 'a'.repeat(50000), 'getAuthTokenKey_'.repeat(3000)].join('\n'));
+        expect(Date.now() - start).toBeLessThan(1500);
     });
 
     test('the working folder in PWD is not a secret', () => {

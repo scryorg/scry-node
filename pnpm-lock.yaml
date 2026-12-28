@@ -32,6 +32,9 @@ importers:
       commander:
         specifier: ^11.1.0
         version: 11.1.0
+      dotenv:
+        specifier: ^17.2.2
+        version: 17.2.3
       fast-xml-parser:
         specifier: ^5.5.7
         version: 5.5.7
@@ -66,9 +69,6 @@ importers:
       '@eslint/js':
         specifier: ^9.39.5
         version: 9.39.5
-      dotenv:
-        specifier: ^17.2.2
-        version: 17.2.3
       eslint:
         specifier: ^9.39.5
         version: 9.39.5
