@@ -134,6 +134,25 @@ describe('export', () => {
         expect(error.message).toContain('https://public.example abc');
     });
 
+    test('values over several lines, short secrets and values that use another one are hidden', async () => {
+        const dir = project();
+        fs.writeFileSync(path.join(dir, '.env'), [
+            'SIGNING="first-real-line\nsecond-real-line"',
+            String.raw`ESCAPED="first-escaped\nsecond-escaped"`,
+            'DB_PASSWORD=a1b2',
+            'MODE=dev',
+            'BASE=base-part-value',
+            'JOINED=${BASE}-tail-part',
+            'OTHER_FILL=${MISSING_ONE:-fallback-part}~end-of-value',
+            'OPEN="never-closed-value',
+        ].join('\n'));
+        const secrets = ['first-real-line', 'second-real-line', 'first-escaped', 'second-escaped', 'base-part-value-tail-part', 'fallback-part~end-of-value', 'other~end-of-value', 'never-closed-value'];
+        const stderr = [...secrets.map((v) => `bad ${v}`), 'password was a1b2, in dev mode; xa1b2x stays'].join('\n');
+        const error = await exportApp(dir, { logger: logger(), run: () => ({ status: 1, stderr }) }).catch((e) => e);
+        expect(error.message).not.toMatch(/real-line|escaped|part|end-of-value|never-closed|was a1b2/);
+        expect(error.message).toContain('in dev mode; xa1b2x stays');
+    });
+
     test('the working folder in PWD is not a secret', () => {
         expect(hideSecrets('error in /work/app/App.tsx', { PWD: '/work/app' })).toContain('/work/app/App.tsx');
     });
