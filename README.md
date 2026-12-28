@@ -289,6 +289,41 @@ decorators: [(Story) => <SafeAreaProvider><SafeAreaView edges={['top']}><Story /
 the table (or to be stricter); it does not move or crop anything. Requires the app's Scry probe, since the
 frame comes from it.
 
+### Run React Native stories on the story page (upload-app)
+
+Scry can run your iOS story live, after the screenshot. To do that it needs your app. **This sends the compiled JavaScript of your project, with its images and fonts, to Scry.** It is off unless you ask for it.
+
+Send it together with an iOS capture:
+
+```bash
+scry capture rn --platform ios --out ./capture
+scry upload ./capture --project <id> --include-app --project-dir .
+```
+
+Or send it to a build you already have:
+
+```bash
+scry upload-app . --project <id> --version <version> --build <build number>
+```
+
+- Expo projects only. Install the dependencies first.
+- Scry runs your own `expo export --platform ios --no-bytecode` with the on-device Storybook on. Your `.env` values that start with `EXPO_PUBLIC_` end up in the JavaScript, as in any build.
+- The export does not get your `SCRY_*` or `STORYBOOK_DEPLOYER_*` variables. Source maps are not sent.
+- Scry writes the export to a temporary folder. Expo may still update its own files in the project, such as `.expo/`. Scry puts `storybook.requires.*` back as it was, also with your own `configPath` and when you stop it with Ctrl-C.
+- Only the iOS JavaScript bundle and the assets listed in the export's `metadata.json` are sent. Files in `public/` are not.
+- Storybook 8 and 9 ignore `STORYBOOK_WS_HOST`, so on those versions the file can hold this computer's network address.
+- Variables you set before the command reach the export, except `SCRY_*` and `STORYBOOK_DEPLOYER_*` ones. If your project turns Storybook on with its own variable, set it:
+
+  ```bash
+  EXPO_PUBLIC_STORYBOOK_ENABLED=true scry upload-app . --project <id> --version <version> --build <build number>
+  ```
+
+- Start the on-device Storybook with `enableWebsockets: true` (`view.getStorybookUI({ enableWebsockets: true })`), so the story page can choose the story.
+- If the bundle has no on-device Storybook in it, you see a warning.
+- You can also pass a ready `.scryapp` file to `upload-app`.
+- Limits: 60 MB packed, 150 MB unpacked, 5,000 files.
+- If the app cannot be sent with `--include-app`, the capture is still uploaded and you see a warning.
+
 ### Capture Command (web, build-free)
 
 Capture every story of a web Storybook into an SCF bundle without building Storybook, then
