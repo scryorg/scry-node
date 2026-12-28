@@ -65,7 +65,7 @@ Required parameters:
 - `--api-key`: Authentication key for the deployment service
 
 Optional parameters:
-- `--api-url`: Custom API endpoint (defaults to `https://api.default-service.com/v1`)
+- `--api-url`: Custom API endpoint (defaults to `https://storybook-deployment-service.epinnock.workers.dev`)
 - `--commit-sha`: Git commit SHA for tracking
 - `--branch`: Git branch name for tracking
 - `--verbose`: Enable debug logging
